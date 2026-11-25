@@ -247,7 +247,7 @@ class Track:
         return None
 
     def check_lying_box(self, now, box, floor_seconds):
-        # A box can bridge missing landmarks for a recently verified person.
+        # A caixa pode complementar a pose de uma pessoa verificada há pouco.
         if self.latched or now - self.last_seen > floor_seconds + 1:
             return None
         x1, y1, x2, y2 = box
@@ -290,7 +290,7 @@ class Track:
 
 
 def measure(points, box, person_confidence, threshold):
-    # A side view can hide one shoulder and hip. Keep the side with reliable joints.
+    # De lado, um ombro e um quadril podem ficar ocultos. Use o lado com pontos confiáveis.
     pairs = [(points[shoulder], points[hip]) for shoulder, hip in ((5, 11), (6, 12))
              if min(points[shoulder][2], points[hip][2], person_confidence) >= threshold]
     if not pairs:

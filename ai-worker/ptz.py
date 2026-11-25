@@ -43,7 +43,7 @@ class PanFollow:
             timeout=(1, 1.5), allow_redirects=False,
         )
         if response.status_code != 200 or "ContinuousMoveResponse" not in response.text:
-            raise RuntimeError("Camera did not confirm movement")
+            raise RuntimeError("A câmera não confirmou o movimento")
 
     def pulse(self, pan, tilt):
         try:
@@ -62,7 +62,7 @@ class PanFollow:
         now = time.monotonic()
         if self.job and self.job.done():
             if self.job.exception():
-                LOG.warning("PTZ pausado: a camera deixou de confirmar o giro ou a parada")
+                LOG.warning("PTZ pausado: a câmera deixou de confirmar o giro ou a parada")
                 self.failed = True
                 return
             self.job = None

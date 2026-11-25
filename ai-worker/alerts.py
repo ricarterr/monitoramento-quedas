@@ -5,7 +5,7 @@ import requests
 
 
 def _post(url, **kwargs):
-    # Do not log request URLs, headers, payloads, or exceptions with credentials.
+    # Evite registrar URLs, cabeçalhos e dados de requisições que possam conter credenciais.
     response = requests.post(url, timeout=(5, 45), **kwargs)
     if not response.ok:
         raise RuntimeError(f"HTTP {response.status_code}")
@@ -20,12 +20,12 @@ def telegram(message, photo, video):
         result = _post(f"{base}/sendPhoto", data={"chat_id": chat, "caption": message},
                        files={"photo": image})
         if not result.get("ok"):
-            raise RuntimeError("Telegram rejected photo")
+            raise RuntimeError("O Telegram rejeitou a foto")
     with video.open("rb") as clip:
         result = _post(f"{base}/sendVideo", data={"chat_id": chat, "supports_streaming": "true"},
                        files={"video": ("incident.mp4", clip, "video/mp4")})
         if not result.get("ok"):
-            raise RuntimeError("Telegram rejected video")
+            raise RuntimeError("O Telegram rejeitou o vídeo")
 
 
 def whatsapp_cloud(message, photo, video):
@@ -82,9 +82,9 @@ def configured_channels():
         channels.append(("whatsapp", whatsapp_evolution,
                          ("EVOLUTION_URL", "EVOLUTION_INSTANCE", "EVOLUTION_KEY", "WA_TO")))
     elif provider:
-        raise ValueError("WHATSAPP_PROVIDER must be cloud or evolution")
+        raise ValueError("WHATSAPP_PROVIDER deve ser cloud ou evolution")
     for name, _, keys in channels:
         missing = [key for key in keys if not os.getenv(key)]
         if missing:
-            raise ValueError(f"{name}: missing {', '.join(missing)}")
+            raise ValueError(f"{name}: faltam {', '.join(missing)}")
     return [(name, send) for name, send, _ in channels]

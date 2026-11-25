@@ -1,4 +1,4 @@
-"""Validate labeled synthetic falls and everyday movements at 8 FPS."""
+"""Valida sequências sintéticas de quedas e movimentos cotidianos a 8 quadros por segundo."""
 import sys
 from pathlib import Path
 
@@ -16,9 +16,9 @@ slow = [Pose(130 + 64 * i / 24, 8 + 15 * i / 24, .52 + .44 * i / 24,
 cases = (
     ("queda direta", [up]*12 + [flat]*32, (False, False)),
     ("descida brusca sentada", [up]*12 + [hard]*32, (True, False)),
-    ("tropeco e apoio, termina sentado", [up]*12 + [trip]*4 + [support]*12 + [sit]*32, (True, True)),
+    ("tropeço e apoio, termina sentado", [up]*12 + [trip]*4 + [support]*12 + [sit]*32, (True, True)),
     ("desequilibrio, termina deitado", [up]*12 + [trip]*4 + [support]*12 + [flat]*32, (False, True)),
-    ("tropeco com recuperacao", [up]*12 + [trip]*4 + [up]*32, None),
+    ("tropeço com recuperação", [up]*12 + [trip]*4 + [up]*32, None),
     ("sentar devagar", [up]*12 + slow + [sit]*32, None),
     ("pessoa em pe", [up]*48, None),
 )

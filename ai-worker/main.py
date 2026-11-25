@@ -27,7 +27,7 @@ WINDOW_TITLE = "Monitoramento de quedas"
 
 
 class FfmpegUdpCapture:
-    """Decode RTSP using the system FFmpeg for cameras that reject OpenCV's bundled client."""
+    """Decodifica RTSP com o FFmpeg do sistema em câmeras incompatíveis com o cliente do OpenCV."""
 
     def __init__(self, source):
         width, height = FRAME_SIZE
@@ -122,15 +122,15 @@ def publish(directory, samples, onset, fps, message, channels):
     try:
         encode_clip(samples, onset, fps, output)
     except (subprocess.SubprocessError, OSError) as error:
-        LOG.error("%s: clip encoding failed (%s)", directory.name, type(error).__name__)
+        LOG.error("%s: falha ao codificar o clipe (%s)", directory.name, type(error).__name__)
         return
-    LOG.info("Incident recorded: %s", directory)
+    LOG.info("Incidente registrado: %s", directory)
     for name, send in channels:
         try:
             send(message, directory / "snapshot.jpg", output)
-            LOG.info("%s: sent to %s", directory.name, name)
+            LOG.info("%s: enviado pelo canal %s", directory.name, name)
         except Exception as error:
-            LOG.error("%s: %s delivery failed (%s)", directory.name, name, type(error).__name__)
+            LOG.error("%s: %s falha no envio (%s)", directory.name, name, type(error).__name__)
 
 
 def has_person_evidence(joints, score):
@@ -185,7 +185,7 @@ def snapshot(frame, box, joints, path):
             cv2.line(marked, tuple(map(int, joints[a][:2])), tuple(map(int, joints[b][:2])),
                      (0, 230, 255), 2)
     if not cv2.imwrite(str(path), marked):
-        raise OSError("Unable to save snapshot")
+        raise OSError("Não foi possível salvar a imagem do incidente")
 
 
 def fit_frame(frame, size=FRAME_SIZE):
@@ -233,7 +233,7 @@ def run_stream(cap, model, is_file, fps, floor_seconds, threshold, executor, cha
     next_frame = 0.0
     source_fps = cap.get(cv2.CAP_PROP_FPS) if is_file else 0
     if is_file and not source_fps > 0:
-        raise ValueError("Video file does not report its frame rate")
+        raise ValueError("O arquivo de vídeo não informa sua taxa de quadros")
     file_index = -1
     initialized = time.monotonic()
     wall_start = datetime.now(timezone.utc)
@@ -276,7 +276,7 @@ def run_stream(cap, model, is_file, fps, floor_seconds, threshold, executor, cha
                     a, b = torso[shoulder], torso[hip]
                     if a[2] == b[2]:
                         continue
-                    # The inferred joint bridges an existing candidate for at most 0.35 s.
+                    # O ponto estimado mantém uma suspeita em avaliação por até 0,35 s.
                     if not detector.tracks[key].candidate:
                         continue
                     bridged = [[0.0, 0.0, 0.0] for _ in range(17)]
@@ -322,7 +322,7 @@ def run_stream(cap, model, is_file, fps, floor_seconds, threshold, executor, cha
                        f"Incidente: {identifier}")
             (directory / "message.txt").write_text(message, encoding="utf-8")
             pending.append((fall, directory, message))
-            LOG.info("Fall confirmed: %s", identifier)
+            LOG.info("Alerta de queda registrado: %s", identifier)
 
         remaining = []
         for fall, directory, message in pending:
@@ -332,12 +332,12 @@ def run_stream(cap, model, is_file, fps, floor_seconds, threshold, executor, cha
             start, end = fall.onset - CLIP_SIDE, fall.onset + CLIP_SIDE
             samples = [(ts, data) for ts, data in ring if start - 0.3 <= ts <= end + 0.3]
             if not samples:
-                LOG.warning("%s: clip unavailable", directory.name)
+                LOG.warning("%s: clipe indisponível", directory.name)
                 continue
             if samples[0][0] > start + 0.3 or samples[-1][0] < end - 0.3:
-                LOG.warning("%s: clip padded where footage was unavailable", directory.name)
+                LOG.warning("%s: o clipe repete quadros nos trechos sem vídeo", directory.name)
             if not slots.acquire(blocking=False):
-                LOG.error("%s: processing queue full, snapshot retained", directory.name)
+                LOG.error("%s: fila de processamento lotada, imagem preservada", directory.name)
                 continue
             job = executor.submit(publish, directory, samples, fall.onset, fps, message, channels)
             job.add_done_callback(lambda _: slots.release())
@@ -388,7 +388,7 @@ def run_stream(cap, model, is_file, fps, floor_seconds, threshold, executor, cha
 
 
     for _, directory, _ in pending:
-        LOG.warning("%s: stream ended before post-roll completed, snapshot retained", directory.name)
+        LOG.warning("%s: o vídeo parou antes do fim do clipe, imagem preservada", directory.name)
 
 
 def main():
@@ -400,14 +400,14 @@ def main():
     floor_seconds = float(os.getenv("FLOOR_SECONDS", "5"))
     threshold = float(os.getenv("POSE_MIN", "0.4"))
     if not 5 <= fps <= 10 or not 3 <= floor_seconds <= 15 or not 0 < threshold <= 1:
-        raise ValueError("Use FPS 5–10, FLOOR_SECONDS 3–15 and POSE_MIN >0–1")
+        raise ValueError("Use FPS entre 5 e 10, FLOOR_SECONDS entre 3 e 15 e POSE_MIN maior que 0 e até 1")
     channels = configured_channels()
     is_local = "://" not in source
     is_file = is_local and not source.isdigit() and not source.startswith("/dev/")
     if is_file and not Path(source).is_file():
-        raise FileNotFoundError("Configured input file is unavailable")
+        raise FileNotFoundError("O arquivo de vídeo configurado está indisponível")
     if not channels:
-        LOG.info("No alert channel configured, writing incidents locally")
+        LOG.info("Sem canal de alerta configurado. Os incidentes serão salvos localmente.")
 
     model = YOLO(os.getenv("MODEL", "yolov8n-pose.pt"))
     preview = os.getenv("MONITOR_PREVIEW") == "1"
@@ -418,7 +418,7 @@ def main():
         follow = None
         if os.getenv("PTZ_FOLLOW") == "1" and source.lower().startswith("rtsp://"):
             follow = PanFollow(os.environ["PTZ_ENDPOINT"], os.environ["PTZ_PROFILE"], ptz_executor)
-            LOG.info("Rastreamento fisico PTZ ligado")
+            LOG.info("Rastreamento físico PTZ ligado")
         while True:
             if follow:
                 follow.reset_target()
@@ -432,19 +432,19 @@ def main():
                 ])
             try:
                 if cap.isOpened():
-                    # ByteTrack IDs and temporal history are local to a continuous stream.
+                    # Os identificadores do ByteTrack e o histórico valem para uma transmissão contínua.
                     if getattr(model.predictor, "trackers", None):
                         for tracker in model.predictor.trackers:
                             tracker.reset()
                     if run_stream(cap, model, is_file, fps, floor_seconds, threshold, executor, channels, follow):
                         return
                 elif is_file:
-                    raise OSError("Unable to decode configured file")
+                    raise OSError("Não foi possível decodificar o arquivo configurado")
             finally:
                 cap.release()
             if is_file:
                 return
-            LOG.warning("Camera unavailable or disconnected, retrying in 3 seconds")
+            LOG.warning("Câmera indisponível ou desconectada. Nova tentativa em 3 segundos.")
             if preview:
                 blank = np.zeros((FRAME_SIZE[1], FRAME_SIZE[0], 3), dtype=np.uint8)
                 deadline = time.monotonic() + 3
