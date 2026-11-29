@@ -46,25 +46,29 @@ class Fall:
     prolonged_lying: bool = False
     seated_impact: bool = False
     staged: bool = False
+    rapid_motion: bool = False
 
 
 class FallDetector:
-    def __init__(self, floor_seconds, elevated=False, alert_on_lying=False):
+    def __init__(self, floor_seconds, elevated=False, alert_on_lying=False, rapid_motion=True):
         self.floor_seconds = floor_seconds
         self.elevated = elevated
         self.alert_on_lying = alert_on_lying
+        self.rapid_motion = rapid_motion
         self.tracks = {}
 
     def update(self, now, observations):
         confirmed = []
         for track_id, pose in observations.items():
             track = self.tracks.setdefault(track_id, Track())
-            fall = track.update(now, pose, self.floor_seconds, self.elevated)
+            fall = track.update(now, pose, self.floor_seconds, self.elevated, self.rapid_motion)
             if fall is None and self.alert_on_lying:
                 fall = track.check_prolonged_lying(now, pose, self.floor_seconds)
             if fall:
                 confirmed.append((track_id, fall))
         for track_id, track in list(self.tracks.items()):
+            if track_id not in observations:
+                track.last_observed_floor = None
             gap = now - track.last_seen
             if gap > MAX_POSE_GAP:
                 if not track.latched:
@@ -79,6 +83,7 @@ class FallDetector:
 class Track:
     def __init__(self):
         self.history = deque()
+        self.motion_history = deque(maxlen=12)
         self.last_seen = float("-inf")
         self.latched = False
         self.recovery_since = None
@@ -86,6 +91,7 @@ class Track:
         self.last_lying = None
         self.prolonged_lying_alert = False
         self.seated_impact_alert = False
+        self.rapid_motion_alert = False
         self.seated_candidate = None
         self.imbalance = None
         self.reset_candidate()
@@ -94,14 +100,17 @@ class Track:
         self.candidate = None
         self.reference = None
         self.last_floor = None
+        self.last_observed_floor = None
         self.observed_floor_seconds = 0.0
 
-    def update(self, now, pose, floor_seconds, elevated):
+    def update(self, now, pose, floor_seconds, elevated, rapid_motion):
+        previous = self.last_pose if now - self.last_seen <= 0.4 else None
         if now - self.last_seen > MAX_POSE_GAP:
             self.recovery_since = None
             if not self.latched:
                 self.reset_candidate()
             self.history.clear()
+            self.motion_history.clear()
             self.imbalance = None
             self.seated_candidate = None
         self.last_seen = now
@@ -128,9 +137,13 @@ class Track:
             self.latched = False
             self.prolonged_lying_alert = False
             self.seated_impact_alert = False
+            self.rapid_motion_alert = False
             self.seated_candidate = None
             self.imbalance = None
             self.recovery_since = None
+
+        if rapid_motion and not pose.inferred:
+            self.motion_history.append((now, pose))
 
         if pose.standing_evidence and not pose.inferred:
             self.reset_candidate()
@@ -141,13 +154,18 @@ class Track:
             self.history.append((now, pose))
             return None
 
+        if rapid_motion:
+            rapid_fall = self.check_rapid_motion(now, pose, previous)
+            if rapid_fall:
+                return rapid_fall
+
         if elevated and not pose.inferred:
             seated_fall = self.check_seated_impact(now, pose, floor_seconds)
             if seated_fall:
                 return seated_fall
 
         seated_or_upright = pose.upright or (elevated and pose.angle < 30 and pose.width_ratio < 1.2)
-        if seated_or_upright:
+        if seated_or_upright and not pose.inferred:
             self.reset_candidate()
             self.history.append((now, pose))
             return None
@@ -156,16 +174,25 @@ class Track:
             self.reset_candidate()
         if self.candidate:
             if not pose.near_floor(self.reference, elevated):
+                self.last_observed_floor = None
                 return None
-            dt = now - self.last_floor
-            if dt <= 0.40:
-                self.observed_floor_seconds += dt
             self.last_floor = now
-            if self.observed_floor_seconds >= floor_seconds and not pose.inferred:
+            if pose.inferred:
+                self.last_observed_floor = None
+                return None
+            if self.last_observed_floor is not None:
+                dt = now - self.last_observed_floor
+                if dt <= 0.40:
+                    self.observed_floor_seconds += dt
+            self.last_observed_floor = now
+            if self.observed_floor_seconds >= floor_seconds:
                 self.latched = True
                 self.last_floor_hip = pose.hip_y
                 self.last_floor_height = pose.height
                 return self.candidate
+            return None
+
+        if pose.inferred:
             return None
 
         min_descent = 0.11 if elevated else 0.20
@@ -174,7 +201,7 @@ class Track:
             _, reference = self.imbalance
             if pose.near_floor(reference, elevated=True):
                 self.reference = reference
-                self.last_floor = now
+                self.last_floor = self.last_observed_floor = now
                 self.candidate = Fall(now, min(pose.confidence, reference.confidence), staged=True)
                 self.imbalance = None
                 return None
@@ -185,10 +212,31 @@ class Track:
             if (elapsed >= 0.12 and descent >= min_descent and descent / elapsed >= min_speed
                     and pose.near_floor(upright, elevated)):
                 self.reference = upright
-                self.last_floor = now
+                self.last_floor = self.last_observed_floor = now
                 self.candidate = Fall(now, min(pose.confidence, upright.confidence))
                 self.history.clear()
                 break
+        return None
+
+    def check_rapid_motion(self, now, pose, previous):
+        if (pose.inferred or previous is None or previous.inferred or pose.shoulder_y is None
+                or not 22 <= previous.angle <= 65 or pose.angle < max(45, previous.angle + 10)):
+            return None
+        for then, reference in reversed(self.motion_history):
+            if not 0.20 <= now - then <= 0.9 or reference.shoulder_y is None or reference.angle > 35:
+                continue
+            shoulder_drop = (pose.shoulder_y - reference.shoulder_y) / reference.height
+            hip_drop = (pose.hip_y - reference.hip_y) / reference.height
+            torso_rotated = pose.angle - reference.angle >= 30
+            body_lowered = hip_drop >= 0.20 or (pose.angle >= 65 and pose.height <= reference.height * 0.78)
+            if shoulder_drop >= 0.24 and torso_rotated and body_lowered:
+                self.reset_candidate()
+                self.reference = reference
+                self.last_floor_hip = pose.hip_y
+                self.last_floor_height = pose.height
+                self.latched = True
+                self.rapid_motion_alert = True
+                return Fall(now, min(pose.confidence, previous.confidence, reference.confidence), rapid_motion=True)
         return None
 
 

@@ -58,6 +58,7 @@ O **YOLOv8-Pose** estima os pontos do corpo e o **ByteTrack** associa as poses �
 | 🟡 **Desequilíbrio** ou **Verificando queda** | O detector está avaliando a sequência de movimento. |
 | 🔴 **Queda detectada** | O detector observou a transição e confirmou o evento. |
 | 🔴 **Possível queda** | A análise encontrou uma postura suspeita persistente, como permanecer deitado ou terminar sentado depois de uma descida brusca. |
+| 🔴 **Possível queda · Movimento rápido** | A pose mostrou descida e rotação progressiva do tronco em poucos quadros. Essa trajetória pode gerar um aviso antes do tempo de confirmação no chão. |
 
 Os registros ficam em `artifacts/`, com uma imagem marcada e, quando há vídeo suficiente, um clipe MP4 de 10 segundos.
 
@@ -67,6 +68,7 @@ Os registros ficam em `artifacts/`, com uma imagem marcada e, quando há vídeo 
 | :--- | :--- |
 | `FLOOR_SECONDS` | Define o tempo de confirmação, de 3 a 15 segundos. |
 | `ELEVATED_FALLS=1` | Inclui descidas em etapas e situações em que a pessoa termina sentada ou deitada. |
+| `RAPID_MOTION=0` | Desativa o alerta antecipado por movimento rápido. Ativado por padrão. |
 | `ALERT_ON_LYING=1` | Sinaliza alguém que permanece deitado quando o início da queda ficou fora do quadro. Também pode disparar durante um repouso intencional. |
 | `PTZ_FOLLOW=1` | Aciona o giro em câmeras compatíveis com ONVIF PTZ. Requer `PTZ_ENDPOINT` e `PTZ_PROFILE`. |
 
@@ -76,8 +78,9 @@ O arquivo [`.env.example`](.env.example) contém os campos de exemplo para Teleg
 
 ```powershell
 python verificar_quedas.py
+python testar_captura.py
 ```
 
-O script verifica sete sequências simuladas, entre elas queda direta, tropeço com apoio, recuperação e sentar devagar. Antes de usar os alertas na prática, avalie gravações consentidas da própria instalação, com pessoas em diferentes posições e iluminação diurna e noturna.
+O script verifica sequências simuladas, entre elas queda direta, alerta por movimento rápido, tropeço com apoio, recuperação e sentar devagar. Antes de usar os alertas na prática, avalie gravações consentidas da própria instalação, com pessoas em diferentes posições e iluminação diurna e noturna.
 
 **Quer configurar Docker, um DVR ou o acesso remoto?** Veja o [guia de arquitetura e operação](ARQUITETURA.md).

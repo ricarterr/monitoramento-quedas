@@ -23,7 +23,55 @@ from ptz import PanFollow
 LOG = logging.getLogger("monitor")
 CLIP_SIDE = 5
 FRAME_SIZE = (640, 480)
+PORTRAIT_FRAME_SIZE = (480, 640)
 WINDOW_TITLE = "Monitoramento de quedas"
+INFRARED_CONTRAST = cv2.createCLAHE(clipLimit=1.7, tileGridSize=(8, 8))
+
+
+class LatestFrameCapture:
+    """Mantém somente o quadro mais recente de um stream ao vivo."""
+
+    def __init__(self, capture):
+        self.capture = capture
+        self.ready = Condition()
+        self.latest = None
+        self.stopped = False
+        self.ended = False
+        self.reader = Thread(target=self.drain, daemon=True)
+        if self.isOpened():
+            self.reader.start()
+
+    def isOpened(self):
+        return self.capture.isOpened()
+
+    def drain(self):
+        try:
+            while True:
+                ok, frame = self.capture.read()
+                with self.ready:
+                    if self.stopped or not ok:
+                        return
+                    self.latest = frame
+                    self.ready.notify()
+        finally:
+            with self.ready:
+                self.ended = True
+                self.ready.notify_all()
+
+    def read(self):
+        with self.ready:
+            self.ready.wait_for(lambda: self.latest is not None or self.ended, timeout=0.15)
+            if self.latest is None:
+                return (False if self.ended else None), None
+            frame, self.latest = self.latest, None
+            return True, frame
+
+    def release(self):
+        with self.ready:
+            self.stopped = True
+        if self.reader.ident is not None:
+            self.reader.join()
+        self.capture.release()
 
 
 class FfmpegUdpCapture:
@@ -133,6 +181,21 @@ def publish(directory, samples, onset, fps, message, channels):
             LOG.error("%s: %s falha no envio (%s)", directory.name, name, type(error).__name__)
 
 
+def queue_clip(fall, directory, message, ring, fps, channels, executor, slots):
+    start, end = fall.onset - CLIP_SIDE, fall.onset + CLIP_SIDE
+    samples = [(ts, data) for ts, data in ring if start - 0.3 <= ts <= end + 0.3]
+    if not samples:
+        LOG.warning("%s: clipe indisponível", directory.name)
+        return
+    if samples[0][0] > start + 0.3 or samples[-1][0] < end - 0.3:
+        LOG.warning("%s: o clipe repete quadros nos trechos sem vídeo", directory.name)
+    if not slots.acquire(blocking=False):
+        LOG.error("%s: fila de processamento lotada, imagem preservada", directory.name)
+        return
+    job = executor.submit(publish, directory, samples, fall.onset, fps, message, channels)
+    job.add_done_callback(lambda _: slots.release())
+
+
 def has_person_evidence(joints, score):
     if joints is None or score < 0.31:
         return False
@@ -147,12 +210,12 @@ def has_person_evidence(joints, score):
 
 
 def infrared_input(frame):
-    sample = frame[::8, ::8].astype(np.int16)
+    sample = frame[::8, ::8]
     monochrome = np.mean(np.max(sample, axis=2) - np.min(sample, axis=2)) < 5
     if not monochrome:
         return frame, False
     gray = cv2.cvtColor(frame, cv2.COLOR_BGR2GRAY)
-    enhanced = cv2.createCLAHE(clipLimit=1.7, tileGridSize=(8, 8)).apply(gray)
+    enhanced = INFRARED_CONTRAST.apply(gray)
     return cv2.cvtColor(enhanced, cv2.COLOR_GRAY2BGR), True
 
 
@@ -202,7 +265,7 @@ def fit_frame(frame, size=FRAME_SIZE):
 
 def show_preview(frame, status):
     display = frame.copy()
-    cv2.rectangle(display, (0, 0), (FRAME_SIZE[0], 34), (24, 24, 24), -1)
+    cv2.rectangle(display, (0, 0), (display.shape[1], 34), (24, 24, 24), -1)
     cv2.putText(display, status + "  |  Q para sair", (10, 23), cv2.FONT_HERSHEY_SIMPLEX,
                 0.57, (255, 255, 255), 1, cv2.LINE_AA)
     try:
@@ -218,7 +281,8 @@ def show_preview(frame, status):
 
 def run_stream(cap, model, is_file, fps, floor_seconds, threshold, executor, channels, follow=None):
     detector = FallDetector(floor_seconds, elevated=os.getenv("ELEVATED_FALLS") == "1",
-                            alert_on_lying=os.getenv("ALERT_ON_LYING") == "1")
+                            alert_on_lying=os.getenv("ALERT_ON_LYING") == "1",
+                            rapid_motion=os.getenv("RAPID_MOTION", "1") == "1")
     ring = deque()
     pending = []
     preview = os.getenv("MONITOR_PREVIEW") == "1"
@@ -234,6 +298,7 @@ def run_stream(cap, model, is_file, fps, floor_seconds, threshold, executor, cha
     source_fps = cap.get(cv2.CAP_PROP_FPS) if is_file else 0
     if is_file and not source_fps > 0:
         raise ValueError("O arquivo de vídeo não informa sua taxa de quadros")
+    frame_size = FRAME_SIZE
     file_index = -1
     initialized = time.monotonic()
     wall_start = datetime.now(timezone.utc)
@@ -247,14 +312,18 @@ def run_stream(cap, model, is_file, fps, floor_seconds, threshold, executor, cha
                     return True
             continue
         if not ok:
+            if is_file and file_index < 0:
+                raise OSError("Não foi possível ler o primeiro quadro do arquivo")
             break
         last_frame_at = time.monotonic()
         file_index += 1
+        if file_index == 0 and raw.shape[0] > raw.shape[1]:
+            frame_size = PORTRAIT_FRAME_SIZE
         stamp = file_index / source_fps if is_file else time.monotonic() - initialized
         if stamp + 1e-6 < next_frame:
             continue
         next_frame = (int((stamp + 1e-6) * fps) + 1) / fps
-        frame = fit_frame(raw)
+        frame = fit_frame(raw, frame_size)
         encoded, jpeg = cv2.imencode(".jpg", frame, [cv2.IMWRITE_JPEG_QUALITY, 78])
         if not encoded:
             continue
@@ -290,7 +359,7 @@ def run_stream(cap, model, is_file, fps, floor_seconds, threshold, executor, cha
                 measured[key] = pose
         falls = detector.update(stamp, measured)
         if follow:
-            follow.update(detected, detector.tracks, *FRAME_SIZE)
+            follow.update(detected, detector.tracks, *frame_size)
         evidence = {key: (box, joints) for key, _, box, joints in detected if key is not None}
         if detector.alert_on_lying:
             for key, pose, box, _ in detected:
@@ -310,6 +379,8 @@ def run_stream(cap, model, is_file, fps, floor_seconds, threshold, executor, cha
             reason = "Transicao de queda observada"
             if fall.prolonged_lying:
                 reason = "Pessoa deitada por tempo prolongado"
+            elif fall.rapid_motion:
+                reason = "Descida e rotação rápidas do tronco observadas"
             elif fall.seated_impact:
                 reason = "Desequilibrio seguido de postura sentada" if fall.staged else "Descida brusca seguida de postura sentada"
             elif fall.staged:
@@ -329,18 +400,7 @@ def run_stream(cap, model, is_file, fps, floor_seconds, threshold, executor, cha
             if stamp < fall.onset + CLIP_SIDE:
                 remaining.append((fall, directory, message))
                 continue
-            start, end = fall.onset - CLIP_SIDE, fall.onset + CLIP_SIDE
-            samples = [(ts, data) for ts, data in ring if start - 0.3 <= ts <= end + 0.3]
-            if not samples:
-                LOG.warning("%s: clipe indisponível", directory.name)
-                continue
-            if samples[0][0] > start + 0.3 or samples[-1][0] < end - 0.3:
-                LOG.warning("%s: o clipe repete quadros nos trechos sem vídeo", directory.name)
-            if not slots.acquire(blocking=False):
-                LOG.error("%s: fila de processamento lotada, imagem preservada", directory.name)
-                continue
-            job = executor.submit(publish, directory, samples, fall.onset, fps, message, channels)
-            job.add_done_callback(lambda _: slots.release())
+            queue_clip(fall, directory, message, ring, fps, channels, executor, slots)
         pending = remaining
 
         if preview:
@@ -354,6 +414,8 @@ def run_stream(cap, model, is_file, fps, floor_seconds, threshold, executor, cha
                     label = "POSSIVEL QUEDA | DEITADO" if track.prolonged_lying_alert else "QUEDA DETECTADA"
                     if track.seated_impact_alert:
                         label = "POSSIVEL QUEDA | SENTADO"
+                    if track.rapid_motion_alert:
+                        label = "POSSIVEL QUEDA | MOVIMENTO RAPIDO"
                     color = (35, 35, 245)
                 elif track and (track.candidate or track.seated_candidate):
                     observed = stamp - track.seated_candidate[0] if track.seated_candidate else track.observed_floor_seconds
@@ -387,14 +449,18 @@ def run_stream(cap, model, is_file, fps, floor_seconds, threshold, executor, cha
                 return True
 
 
-    for _, directory, _ in pending:
-        LOG.warning("%s: o vídeo parou antes do fim do clipe, imagem preservada", directory.name)
+    for fall, directory, message in pending:
+        if is_file:
+            queue_clip(fall, directory, message, ring, fps, channels, executor, slots)
+        else:
+            LOG.warning("%s: o vídeo parou antes do fim do clipe, imagem preservada", directory.name)
 
 
 def main():
     from ultralytics import YOLO
 
     logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(message)s")
+    os.environ.setdefault("OPENCV_FFMPEG_CAPTURE_OPTIONS", "rtsp_transport;tcp")
     source = os.environ["SOURCE"]
     fps = int(os.getenv("FPS", "8"))
     floor_seconds = float(os.getenv("FLOOR_SECONDS", "5"))
@@ -430,6 +496,8 @@ def main():
                 cap = cv2.VideoCapture(source, cv2.CAP_FFMPEG, [
                     cv2.CAP_PROP_OPEN_TIMEOUT_MSEC, 5000, cv2.CAP_PROP_READ_TIMEOUT_MSEC, 5000,
                 ])
+                if source.lower().startswith("rtsp://"):
+                    cap = LatestFrameCapture(cap)
             try:
                 if cap.isOpened():
                     # Os identificadores do ByteTrack e o histórico valem para uma transmissão contínua.

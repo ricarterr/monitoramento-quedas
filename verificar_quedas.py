@@ -1,5 +1,6 @@
 """Valida sequências sintéticas de quedas e movimentos cotidianos a 8 quadros por segundo."""
 import sys
+from dataclasses import replace
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent / "ai-worker"))
@@ -28,3 +29,24 @@ for name, poses, expected in cases:
               for _, ev in detector.update(i/8, {1: pose})]
     assert actual == ([expected] if expected else []), (name, expected, actual)
     print("OK:", name)
+
+detector = FallDetector(3)
+poses = [up] * 12 + [flat] + [replace(flat, inferred=True)] * 25 + [flat]
+for index, pose in enumerate(poses):
+    assert not detector.update(index / 8, {1: pose}), index
+for index in range(len(poses), len(poses) + 23):
+    assert not detector.update(index / 8, {1: flat}), index
+assert [track_id for track_id, _ in detector.update((len(poses) + 23) / 8, {1: flat})] == [1]
+print("OK: pose inferida preserva suspeita sem antecipar confirmacao")
+
+rapid_motion = [up] * 4 + [trip, Pose(189, 58, .72, 126, .88, 122)]
+detector = FallDetector(3)
+rapid_events = [event for index, pose in enumerate(rapid_motion)
+                for _, event in detector.update(index / 8, {1: pose})]
+assert len(rapid_events) == 1 and rapid_events[0].rapid_motion, rapid_events
+print("OK: descida e rotacao progressivas alertam antes da espera no chao")
+
+detector = FallDetector(3, rapid_motion=False)
+for index, pose in enumerate(rapid_motion):
+    assert not detector.update(index / 8, {1: pose})
+print("OK: alerta rapido pode ser desativado")
