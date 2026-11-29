@@ -219,6 +219,13 @@ def infrared_input(frame):
     return cv2.cvtColor(enhanced, cv2.COLOR_GRAY2BGR), True
 
 
+def remove_missing_landmarks(joints):
+    if joints is None:
+        return None
+    # O Ultralytics pode zerar a posição de um ponto e preservar sua confiança.
+    return [(x, y, score if x or y else 0.0) for x, y, score in joints]
+
+
 def observations(model, frame, threshold, known_ids=()):
     image, infrared = infrared_input(frame)
     pose_threshold = max(0.33, threshold - 0.06) if infrared else threshold
@@ -230,6 +237,7 @@ def observations(model, frame, threshold, known_ids=()):
     points = result.keypoints.data.cpu().tolist() if result.keypoints is not None else [None] * len(boxes)
     visible = []
     for track_id, box, score, joints in zip(track_ids, boxes, scores, points):
+        joints = remove_missing_landmarks(joints)
         verified_person = has_person_evidence(joints, score)
         if not verified_person and (track_id not in known_ids or score < 0.42):
             continue
