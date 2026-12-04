@@ -6,13 +6,37 @@
 
 `Python` · `OpenCV` · `YOLOv8-Pose` · `Windows` · `RTSP`
 
-[Começar](#-comece-pelo-windows) · [Como funciona](#-como-funciona) · [Configuração](#-configuração) · [Testes](#-testes)
+[Começar no Windows](#linha-de-comando-no-windows) · [Interface desktop](#interface-desktop-no-windows) · [Configuração](#-configuração) · [Testes](#-testes)
 
 </div>
 
 O projeto roda no computador e recebe vídeo de uma câmera de rede, webcam ou gravação. Na prévia, você vê o esqueleto e o estado de cada pessoa. Quando há um incidente, o programa salva um clipe e uma imagem. Telegram e WhatsApp podem ser configurados para receber os alertas.
 
-## 🚀 Comece pelo Windows
+## Interface desktop no Windows
+
+**Em desenvolvimento.** A interface descrita abaixo está na versão local de desenvolvimento. A versão publicada do projeto usa o modo Windows por linha de comando descrito mais adiante.
+
+Com Python 3.12 de 64 bits e FFmpeg no PATH, abra **Abrir Monitor.vbs** com dois cliques. Na primeira abertura, o lançador instala as dependências em `.venv-desktop` e baixa o Pose Landmarker Lite do Google. Selecione **Câmera IP / Wi-Fi**, **Webcam / USB** ou **Arquivo de vídeo**. O aplicativo mostra a pose, os quadros processados, o estado da câmera e os alertas. Os clipes ficam em `artifacts/`.
+
+### Conectar câmeras
+
+Use **Adicionar câmera** para abrir outra aba. Cada aba analisa sua fonte em paralelo, mesmo enquanto você visualiza outra. O título da aba mostra o estado ou um alerta recente. A capacidade simultânea depende do PC, do número de pessoas e da rede.
+
+**Buscar câmeras na rede** procura anúncios ONVIF e verifica dispositivos locais já conhecidos pelo Windows. Selecione um resultado para preencher o IP e a porta e digite as credenciais locais. Algumas câmeras gerenciadas pelo aplicativo do fabricante não respondem à descoberta automática. O IP manual continua disponível.
+
+| Equipamento | Como conectar |
+| --- | --- |
+| Câmera IP via Wi-Fi ou cabo | Em **Câmera IP / Wi-Fi**, digite o IP e as credenciais locais de NVR/RTSP quando exigidas. Informe a porta ONVIF ou deixe o campo vazio para o monitor tentar portas comuns. O aplicativo consulta o primeiro perfil de vídeo retornado pela câmera. |
+| DVR, NVR ou câmera analógica ligada a gravador | Use a URL de vídeo do canal no gravador, ou selecione **Webcam / USB** se o Windows reconhecer o dispositivo de captura da saída do gravador. |
+| Webcam ou placa de captura USB | Selecione **Webcam / USB** e use o índice que o Windows atribuiu. Comece por `0`. |
+| Link direto | Em **Link direto de vídeo**, cole uma URL `rtsp://`, `rtsps://`, `http://` ou `https://` de um fluxo compatível, como MJPEG em HTTP. Em um gravador com vários canais, use a URL do canal desejado. |
+| Câmera que só funciona pelo aplicativo do fabricante | Precisa de uma integração oficial ou de um gravador compatível que disponibilize o vídeo. A compatibilidade depende do modelo e do firmware. |
+
+A interface usa MediaPipe para estimar poses sem depender do Ultralytics. Nos testes locais, duas abas processaram um vídeo gravado e um stream MJPEG ao mesmo tempo. RTSP por TCP e UDP também foi testado com um servidor local. A compatibilidade com câmeras físicas e a capacidade de cada PC precisam ser verificadas em campo.
+
+Para uma demonstração sem câmera, escolha **Arquivo de vídeo** e clique em **Abrir e analisar vídeo**. Antes do uso operacional, valide a detecção no local, o recebimento de alertas de indisponibilidade e a recuperação após reinícios.
+
+## Linha de comando no Windows
 
 1. Tenha **Python 3.10 a 3.12** e **FFmpeg** disponíveis no terminal.
 2. Abra o PowerShell na pasta do projeto.
