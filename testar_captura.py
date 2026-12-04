@@ -5,7 +5,7 @@ from pathlib import Path
 import numpy as np
 
 sys.path.insert(0, str(Path(__file__).resolve().parent / "ai-worker"))
-from main import LatestFrameCapture, PORTRAIT_FRAME_SIZE, fit_frame, remove_missing_landmarks
+from main import LatestFrameCapture, PORTRAIT_FRAME_SIZE, fit_frame
 
 
 class FakeCapture:
@@ -25,10 +25,6 @@ class FakeCapture:
 
 
 class CaptureTests(unittest.TestCase):
-    def test_missing_landmark_is_removed_without_losing_border_points(self):
-        landmarks = [(0, 0, 0.48), (0, 20, 0.63), (35, 0, 0.75)]
-        self.assertEqual(remove_missing_landmarks(landmarks), [(0, 0, 0.0), *landmarks[1:]])
-
     def test_live_capture_delivers_latest_frame_before_end(self):
         source = FakeCapture()
         capture = LatestFrameCapture(source)

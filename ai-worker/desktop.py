@@ -13,7 +13,7 @@ from PIL import Image, ImageTk
 from main import VideoAuthenticationError, main
 from camera_discovery import discover_cameras
 from onvif_source import CameraConnectionError, onvif_stream
-from pose_mediapipe import MediaPipePose, observe_mediapipe
+from pose_mediapipe import MediaPipePose
 
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -235,7 +235,7 @@ class Monitor:
                 self.result = "Análise encerrada"
                 return
             model = MediaPipePose(ROOT / "models" / "pose_landmarker_lite.task")
-            main(source=source, model=model, render=render, stop=self.stop, observe=observe_mediapipe,
+            main(source=source, model=model, render=render, stop=self.stop,
                  rtsp_udp=rtsp_udp, camera_name=self.name)
             self.result = "Análise encerrada" if self.stop.is_set() else "Fim da gravação"
         except (CameraConnectionError, VideoAuthenticationError) as error:

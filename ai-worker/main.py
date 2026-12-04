@@ -24,7 +24,6 @@ LOG = logging.getLogger("monitor")
 CLIP_SIDE = 5
 FRAME_SIZE = (640, 480)
 PORTRAIT_FRAME_SIZE = (480, 640)
-WINDOW_TITLE = "Monitoramento de quedas"
 HIDDEN_PROCESS = getattr(subprocess, "CREATE_NO_WINDOW", 0)
 INFRARED_CONTRAST = cv2.createCLAHE(clipLimit=1.7, tileGridSize=(8, 8))
 
@@ -211,19 +210,6 @@ def queue_clip(fall, directory, message, ring, fps, channels, executor, slots):
     job.add_done_callback(lambda _: slots.release())
 
 
-def has_person_evidence(joints, score):
-    if joints is None or score < 0.31:
-        return False
-    reliable = {index for index, joint in enumerate(joints) if joint[2] >= 0.42}
-    body = reliable.intersection(range(5, 17))
-    links = ((5, 6), (5, 7), (6, 8), (5, 11), (6, 12), (11, 12),
-             (11, 13), (12, 14), (13, 15), (14, 16))
-    connected = any(a in body and b in body for a, b in links)
-    face_and_shoulder = (len(reliable.intersection(range(5))) >= 3
-                         and bool(body.intersection((5, 6))) and score >= 0.55)
-    return (len(body) >= 3 and connected) or face_and_shoulder
-
-
 def infrared_input(frame):
     sample = frame[::8, ::8]
     monochrome = np.mean(np.max(sample, axis=2) - np.min(sample, axis=2)) < 5
@@ -232,33 +218,6 @@ def infrared_input(frame):
     gray = cv2.cvtColor(frame, cv2.COLOR_BGR2GRAY)
     enhanced = INFRARED_CONTRAST.apply(gray)
     return cv2.cvtColor(enhanced, cv2.COLOR_GRAY2BGR), True
-
-
-def remove_missing_landmarks(joints):
-    if joints is None:
-        return None
-    # O Ultralytics pode zerar a posição de um ponto e preservar sua confiança.
-    return [(x, y, score if x or y else 0.0) for x, y, score in joints]
-
-
-def observations(model, frame, threshold, known_ids=()):
-    image, infrared = infrared_input(frame)
-    pose_threshold = max(0.33, threshold - 0.06) if infrared else threshold
-    result = model.track(image, persist=True, tracker="bytetrack.yaml", verbose=False,
-                         device=os.getenv("DEVICE", "cpu"), classes=[0], imgsz=640)[0]
-    boxes = result.boxes.xyxy.cpu().tolist()
-    scores = result.boxes.conf.cpu().tolist()
-    track_ids = result.boxes.id.int().cpu().tolist() if result.boxes.id is not None else [None] * len(boxes)
-    points = result.keypoints.data.cpu().tolist() if result.keypoints is not None else [None] * len(boxes)
-    visible = []
-    for track_id, box, score, joints in zip(track_ids, boxes, scores, points):
-        joints = remove_missing_landmarks(joints)
-        verified_person = has_person_evidence(joints, score)
-        if not verified_person and (track_id not in known_ids or score < 0.42):
-            continue
-        pose = measure(joints, box, score, pose_threshold) if verified_person else None
-        visible.append((track_id, pose, box, joints))
-    return visible
 
 
 def snapshot(frame, box, joints, path):
@@ -286,30 +245,13 @@ def fit_frame(frame, size=FRAME_SIZE):
                               width - resized.shape[1] - left, cv2.BORDER_CONSTANT)
 
 
-def show_preview(frame, status):
-    display = frame.copy()
-    cv2.rectangle(display, (0, 0), (display.shape[1], 34), (24, 24, 24), -1)
-    cv2.putText(display, status + "  |  Q para sair", (10, 23), cv2.FONT_HERSHEY_SIMPLEX,
-                0.57, (255, 255, 255), 1, cv2.LINE_AA)
-    try:
-        _, _, width, height = cv2.getWindowImageRect(WINDOW_TITLE)
-        if width > 0 and height > 0:
-            display = fit_frame(display, (width, height))
-        cv2.imshow(WINDOW_TITLE, display)
-        return cv2.waitKey(1) & 0xFF == ord("q") or cv2.getWindowProperty(
-            WINDOW_TITLE, cv2.WND_PROP_VISIBLE) < 1
-    except cv2.error:
-        return True
-
-
 def run_stream(cap, model, is_file, fps, floor_seconds, threshold, executor, channels, follow=None,
-               render=None, stop=None, observe=observations, camera_name=None):
+               render=None, stop=None, camera_name=None):
     detector = FallDetector(floor_seconds, elevated=os.getenv("ELEVATED_FALLS") == "1",
                             alert_on_lying=os.getenv("ALERT_ON_LYING") == "1",
                             rapid_motion=os.getenv("RAPID_MOTION", "1") == "1")
     ring = deque()
     pending = []
-    render = render or (show_preview if os.getenv("MONITOR_PREVIEW") == "1" else None)
     preview = render is not None
     preview_frames = 0
     preview_started = time.monotonic()
@@ -356,7 +298,7 @@ def run_stream(cap, model, is_file, fps, floor_seconds, threshold, executor, cha
         while ring and ring[0][0] < stamp - floor_seconds - 7:
             ring.popleft()
 
-        detected = observe(model, frame, threshold, detector.tracks)
+        detected = model.observe(frame, threshold)
         skeletons = body_tracking.update(frame, detected, stamp)
         measured = {}
         for index, (key, pose, box, joints) in enumerate(detected):
@@ -472,7 +414,7 @@ def run_stream(cap, model, is_file, fps, floor_seconds, threshold, executor, cha
                 display_fps = preview_frames / elapsed
                 preview_started, preview_frames = current, 0
             status = "ARQUIVO" if is_file else "AO VIVO"
-            alert = "  |  POSSIVEL QUEDA" if falls and render is not show_preview else ""
+            alert = "  |  POSSIVEL QUEDA" if falls else ""
             if render(display, f"{status}  |  {display_fps:.1f} FPS  |  {len(detected)} pessoa(s){alert}"):
                 return True
 
@@ -484,10 +426,9 @@ def run_stream(cap, model, is_file, fps, floor_seconds, threshold, executor, cha
             LOG.warning("%s: o vídeo parou antes do fim do clipe, imagem preservada", directory.name)
 
 
-def main(source=None, model=None, render=None, stop=None, observe=observations, rtsp_udp=False, camera_name=None):
+def main(source, model, render, stop, rtsp_udp=False, camera_name=None):
     logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(message)s")
     os.environ.setdefault("OPENCV_FFMPEG_CAPTURE_OPTIONS", "rtsp_transport;tcp")
-    source = source if source is not None else os.environ["SOURCE"]
     fps = int(os.getenv("FPS", "8"))
     floor_seconds = float(os.getenv("FLOOR_SECONDS", "5"))
     threshold = float(os.getenv("POSE_MIN", "0.4"))
@@ -501,13 +442,6 @@ def main(source=None, model=None, render=None, stop=None, observe=observations, 
     if not channels:
         LOG.info("Sem canal de alerta configurado. Os incidentes serão salvos localmente.")
 
-    if model is None:
-        from ultralytics import YOLO
-        model = YOLO(os.getenv("MODEL", "yolov8n-pose.pt"))
-    preview = render is None and os.getenv("MONITOR_PREVIEW") == "1"
-    if preview:
-        cv2.namedWindow(WINDOW_TITLE, cv2.WINDOW_NORMAL | cv2.WINDOW_FREERATIO)
-        cv2.resizeWindow(WINDOW_TITLE, 960, 720)
     with ThreadPoolExecutor(max_workers=2) as executor, ThreadPoolExecutor(max_workers=1) as ptz_executor:
         follow = None
         if os.getenv("PTZ_FOLLOW") == "1" and source.lower().startswith("rtsp://"):
@@ -528,12 +462,8 @@ def main(source=None, model=None, render=None, stop=None, observe=observations, 
                     cap = LatestFrameCapture(cap)
             try:
                 if cap.isOpened():
-                    # Os identificadores do ByteTrack e o histórico valem para uma transmissão contínua.
-                    if getattr(getattr(model, "predictor", None), "trackers", None):
-                        for tracker in model.predictor.trackers:
-                            tracker.reset()
                     if run_stream(cap, model, is_file, fps, floor_seconds, threshold, executor, channels,
-                                  follow, render, stop, observe, camera_name):
+                                  follow, render, stop, camera_name):
                         return
                 elif is_file:
                     raise OSError("Não foi possível decodificar o arquivo configurado")
@@ -544,24 +474,6 @@ def main(source=None, model=None, render=None, stop=None, observe=observations, 
             if getattr(cap, "authentication_failed", False):
                 raise VideoAuthenticationError("A câmera recusou o login do vídeo. Use o usuário e a senha locais da conexão NVR/RTSP.")
             LOG.warning("Câmera indisponível ou desconectada. Nova tentativa em 3 segundos.")
-            if render is not None:
-                if render(None, "RECONECTANDO CAMERA"):
-                    return
-                stop.wait(3) if stop is not None else time.sleep(3)
-            elif preview:
-                blank = np.zeros((FRAME_SIZE[1], FRAME_SIZE[0], 3), dtype=np.uint8)
-                deadline = time.monotonic() + 3
-                while time.monotonic() < deadline:
-                    if show_preview(blank, "RECONECTANDO CAMERA"):
-                        return
-                    time.sleep(0.1)
-            else:
-                time.sleep(3)
-
-
-if __name__ == "__main__":
-    try:
-        main()
-    finally:
-        if os.getenv("MONITOR_PREVIEW") == "1":
-            cv2.destroyAllWindows()
+            if render(None, "RECONECTANDO CAMERA"):
+                return
+            stop.wait(3)

@@ -1,6 +1,6 @@
 # Monitor de quedas com MediaPipe
 
-**Status em 4 de dezembro de 2026.** Protótipo desktop com MediaPipe disponível no repositório e validado no Windows com vídeo gravado. A edição de linha de comando com YOLO continua disponível para comparação.
+**Status em 4 de dezembro de 2026.** Protótipo desktop com MediaPipe disponível no repositório e validado no Windows com vídeo gravado.
 
 ## O que mudou
 
@@ -25,10 +25,9 @@ Para demonstrar sem câmera, abra o monitor, escolha **Arquivo de vídeo**, sele
 | Busca na rede | Anúncio multicast e consulta a vizinhos verificados com respostas simuladas. A câmera física anterior ficou indisponível para repetir a descoberta. |
 | Webcam / USB | A opção continua disponível. Falta teste com equipamento físico reconhecido pelo Windows. |
 | MediaPipe no MP4 de referência | Uma possível queda sinalizada em 1,90 s. O aplicativo salvou o clipe. |
-| YOLO no mesmo MP4 | Dois alertas em cenas diferentes, a 7,51 s e 37,64 s. |
 | Desktop MediaPipe no galpão | Aguardando câmera, teste de entrega de alertas e validação de campo. |
 
-Os candidatos sinalizaram cenas diferentes. Use anotações independentes para decidir quais alertas correspondem a quedas e quais quedas ficaram sem aviso. Esses resultados ainda não estabelecem a taxa de detecção ou de falsos alertas no galpão.
+Use anotações independentes para decidir quais alertas correspondem a quedas e quais quedas ficaram sem aviso. Esses resultados ainda não estabelecem a taxa de detecção ou de falsos alertas no galpão.
 
 ## Já dá para vender?
 
@@ -52,11 +51,10 @@ Na proposta, descreva o trabalho como **avaliação supervisionada de um sistema
 
 ## Licença e distribuição
 
-O primeiro candidato para um produto proprietário é MediaPipe Pose Landmarker Lite. O SDK é Apache 2.0, e a ficha oficial do BlazePose GHUM 3D identifica Apache 2.0. Para uma distribuição, documente o arquivo de pesos exato, preserve os avisos aplicáveis e confira os termos do pacote completo e de suas dependências, incluindo o binário de FFmpeg utilizado. O lançador fixa o SHA-256 dos pesos baixados. A edição desktop instala suas dependências separadamente da edição YOLO.
+O primeiro candidato para um produto proprietário é MediaPipe Pose Landmarker Lite. O SDK é Apache 2.0, e a ficha oficial do BlazePose GHUM 3D identifica Apache 2.0. Para uma distribuição, documente o arquivo de pesos exato, preserve os avisos aplicáveis e confira os termos do pacote completo e de suas dependências, incluindo o binário de FFmpeg utilizado. O lançador fixa o SHA-256 dos pesos baixados.
 
-O Ultralytics publica seu código e modelos sob AGPL-3.0 ou sob licença Enterprise. Para a edição proprietária com tecnologia Ultralytics, solicite cotação e avaliação jurídica do contrato. O RTMPose é um candidato para comparação posterior. Confira também os pesos específicos e o detector de pessoas usado em sua implantação.
 
-[Licença MediaPipe](https://github.com/google-ai-edge/mediapipe/blob/master/LICENSE) · [Ficha do BlazePose](https://developers.google.com/ml-kit/images/vision/pose-detection/pose_model_card.pdf) · [Licença do MMPose](https://github.com/open-mmlab/mmpose/blob/main/LICENSE) · [Licença Ultralytics](https://www.ultralytics.com/license)
+[Licença MediaPipe](https://github.com/google-ai-edge/mediapipe/blob/master/LICENSE) · [Ficha do BlazePose](https://developers.google.com/ml-kit/images/vision/pose-detection/pose_model_card.pdf)
 
 ## Sete dias com uma câmera
 

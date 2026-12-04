@@ -70,7 +70,3 @@ def box_distance(first, second):
     dx = (first[0] + first[2] - second[0] - second[2]) / 2
     dy = (first[1] + first[3] - second[1] - second[3]) / 2
     return hypot(dx, dy) / max(1, second[2] - second[0], second[3] - second[1])
-
-
-def observe_mediapipe(model, frame, threshold, _known_ids):
-    return model.observe(frame, threshold)
