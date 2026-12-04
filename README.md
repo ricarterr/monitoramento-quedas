@@ -4,17 +4,15 @@
 
 **Visão computacional para acompanhar pessoas e registrar possíveis quedas.**
 
-`Python` · `OpenCV` · `YOLOv8-Pose` · `Windows` · `RTSP`
+`Python` · `OpenCV` · `MediaPipe` · `Windows` · `ONVIF / RTSP`
 
-[Começar no Windows](#linha-de-comando-no-windows) · [Interface desktop](#interface-desktop-no-windows) · [Configuração](#-configuração) · [Testes](#-testes)
+[Abrir o aplicativo no Windows](#interface-desktop-no-windows) · [Linha de comando](#linha-de-comando-no-windows) · [Configuração](#-configuração) · [Testes](#-testes)
 
 </div>
 
 O projeto roda no computador e recebe vídeo de uma câmera de rede, webcam ou gravação. Na prévia, você vê o esqueleto e o estado de cada pessoa. Quando há um incidente, o programa salva um clipe e uma imagem. Telegram e WhatsApp podem ser configurados para receber os alertas.
 
 ## Interface desktop no Windows
-
-**Em desenvolvimento.** A interface descrita abaixo está na versão local de desenvolvimento. A versão publicada do projeto usa o modo Windows por linha de comando descrito mais adiante.
 
 Com Python 3.12 de 64 bits e FFmpeg no PATH, abra **Abrir Monitor.vbs** com dois cliques. Na primeira abertura, o lançador instala as dependências em `.venv-desktop` e baixa o Pose Landmarker Lite do Google. Selecione **Câmera IP / Wi-Fi**, **Webcam / USB** ou **Arquivo de vídeo**. O aplicativo mostra a pose, os quadros processados, o estado da câmera e os alertas. Os clipes ficam em `artifacts/`.
 
@@ -34,7 +32,7 @@ Use **Adicionar câmera** para abrir outra aba. Cada aba analisa sua fonte em pa
 
 A interface usa MediaPipe para estimar poses sem depender do Ultralytics. Nos testes locais, duas abas processaram um vídeo gravado e um stream MJPEG ao mesmo tempo. RTSP por TCP e UDP também foi testado com um servidor local. A compatibilidade com câmeras físicas e a capacidade de cada PC precisam ser verificadas em campo.
 
-Para uma demonstração sem câmera, escolha **Arquivo de vídeo** e clique em **Abrir e analisar vídeo**. Antes do uso operacional, valide a detecção no local, o recebimento de alertas de indisponibilidade e a recuperação após reinícios.
+Para uma demonstração sem câmera, escolha **Arquivo de vídeo** e clique em **Abrir e analisar vídeo**. Antes do uso operacional, valide a detecção no local, o recebimento de alertas de indisponibilidade e a recuperação após reinícios. Consulte o [guia do piloto](PILOTO.md).
 
 ## Linha de comando no Windows
 

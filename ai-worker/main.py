@@ -25,6 +25,7 @@ CLIP_SIDE = 5
 FRAME_SIZE = (640, 480)
 PORTRAIT_FRAME_SIZE = (480, 640)
 WINDOW_TITLE = "Monitoramento de quedas"
+HIDDEN_PROCESS = getattr(subprocess, "CREATE_NO_WINDOW", 0)
 INFRARED_CONTRAST = cv2.createCLAHE(clipLimit=1.7, tileGridSize=(8, 8))
 
 
@@ -74,6 +75,10 @@ class LatestFrameCapture:
         self.capture.release()
 
 
+class VideoAuthenticationError(Exception):
+    pass
+
+
 class FfmpegUdpCapture:
     """Decodifica RTSP com o FFmpeg do sistema em câmeras incompatíveis com o cliente do OpenCV."""
 
@@ -89,7 +94,7 @@ class FfmpegUdpCapture:
              "-map", "0:v:0", "-an", "-vf", filters, "-pix_fmt", "bgr24",
              "-c:v", "rawvideo", "-threads:v", "1", "-fps_mode", "passthrough",
              "-f", "rawvideo", "pipe:1"],
-            stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
+            stdout=subprocess.PIPE, stderr=subprocess.PIPE, creationflags=HIDDEN_PROCESS,
         )
 
         self.ready = Condition()
@@ -97,8 +102,16 @@ class FfmpegUdpCapture:
         self.ended = False
         self.received_frame = False
         self.last_received = time.monotonic()
+        self.authentication_failed = False
+        self.error_reader = Thread(target=self.drain_errors, daemon=True)
+        self.error_reader.start()
         self.reader = Thread(target=self.drain, daemon=True)
         self.reader.start()
+
+    def drain_errors(self):
+        for line in self.process.stderr:
+            if any(marker in line.lower() for marker in (b"401 unauthorized", b"403 forbidden")):
+                self.authentication_failed = True
 
     def drain(self):
         try:
@@ -139,7 +152,9 @@ class FfmpegUdpCapture:
             self.process.kill()
             self.process.wait()
         self.reader.join(timeout=2)
+        self.error_reader.join(timeout=2)
         self.process.stdout.close()
+        self.process.stderr.close()
 
 
 def encode_clip(samples, onset, fps, output):
@@ -158,7 +173,7 @@ def encode_clip(samples, onset, fps, output):
              "-framerate", str(fps), "-vcodec", "mjpeg", "-i", "pipe:0", "-an",
              "-c:v", "libx264", "-preset", "veryfast", "-pix_fmt", "yuv420p",
              "-movflags", "+faststart", str(temporary)],
-            input=b"".join(frames), check=True, timeout=60,
+            input=b"".join(frames), check=True, timeout=60, creationflags=HIDDEN_PROCESS,
         )
         temporary.replace(output)
     finally:
@@ -287,13 +302,15 @@ def show_preview(frame, status):
         return True
 
 
-def run_stream(cap, model, is_file, fps, floor_seconds, threshold, executor, channels, follow=None):
+def run_stream(cap, model, is_file, fps, floor_seconds, threshold, executor, channels, follow=None,
+               render=None, stop=None, observe=observations, camera_name=None):
     detector = FallDetector(floor_seconds, elevated=os.getenv("ELEVATED_FALLS") == "1",
                             alert_on_lying=os.getenv("ALERT_ON_LYING") == "1",
                             rapid_motion=os.getenv("RAPID_MOTION", "1") == "1")
     ring = deque()
     pending = []
-    preview = os.getenv("MONITOR_PREVIEW") == "1"
+    render = render or (show_preview if os.getenv("MONITOR_PREVIEW") == "1" else None)
+    preview = render is not None
     preview_frames = 0
     preview_started = time.monotonic()
     display_fps = 0.0
@@ -311,12 +328,12 @@ def run_stream(cap, model, is_file, fps, floor_seconds, threshold, executor, cha
     initialized = time.monotonic()
     wall_start = datetime.now(timezone.utc)
 
-    while True:
+    while stop is None or not stop.is_set():
         ok, raw = cap.read()
         if ok is None:
             if preview and time.monotonic() - last_frame_at >= 2:
                 status = "AGUARDANDO PRIMEIRA IMAGEM" if file_index < 0 else "SEM VIDEO | aguardando camera"
-                if show_preview(blank, status):
+                if render(blank, status):
                     return True
             continue
         if not ok:
@@ -339,7 +356,7 @@ def run_stream(cap, model, is_file, fps, floor_seconds, threshold, executor, cha
         while ring and ring[0][0] < stamp - floor_seconds - 7:
             ring.popleft()
 
-        detected = observations(model, frame, threshold, detector.tracks)
+        detected = observe(model, frame, threshold, detector.tracks)
         skeletons = body_tracking.update(frame, detected, stamp)
         measured = {}
         for index, (key, pose, box, joints) in enumerate(detected):
@@ -393,10 +410,12 @@ def run_stream(cap, model, is_file, fps, floor_seconds, threshold, executor, cha
                 reason = "Desequilibrio seguido de postura sentada" if fall.staged else "Descida brusca seguida de postura sentada"
             elif fall.staged:
                 reason = "Desequilibrio seguido de postura deitada"
+            position = f"Posição no vídeo: {fall.onset:.2f} s\n" if is_file else ""
             message = (f"Possível queda — {os.getenv('SITE', 'Unidade')}\n"
-                       f"Câmera: {os.getenv('CAMERA', 'Entrada')}\n"
+                       f"Câmera: {camera_name or os.getenv('CAMERA', 'Entrada')}\n"
                        f"{reason}\n"
                        f"Data ({clock_label}): {when.isoformat(timespec='seconds')}\n"
+                       f"{position}"
                        f"Confiança da pose: {fall.confidence:.0%}\n"
                        f"Incidente: {identifier}")
             (directory / "message.txt").write_text(message, encoding="utf-8")
@@ -453,7 +472,8 @@ def run_stream(cap, model, is_file, fps, floor_seconds, threshold, executor, cha
                 display_fps = preview_frames / elapsed
                 preview_started, preview_frames = current, 0
             status = "ARQUIVO" if is_file else "AO VIVO"
-            if show_preview(display, f"{status}  |  {display_fps:.1f} FPS  |  {len(detected)} pessoa(s)"):
+            alert = "  |  POSSIVEL QUEDA" if falls and render is not show_preview else ""
+            if render(display, f"{status}  |  {display_fps:.1f} FPS  |  {len(detected)} pessoa(s){alert}"):
                 return True
 
 
@@ -464,12 +484,10 @@ def run_stream(cap, model, is_file, fps, floor_seconds, threshold, executor, cha
             LOG.warning("%s: o vídeo parou antes do fim do clipe, imagem preservada", directory.name)
 
 
-def main():
-    from ultralytics import YOLO
-
+def main(source=None, model=None, render=None, stop=None, observe=observations, rtsp_udp=False, camera_name=None):
     logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(message)s")
     os.environ.setdefault("OPENCV_FFMPEG_CAPTURE_OPTIONS", "rtsp_transport;tcp")
-    source = os.environ["SOURCE"]
+    source = source if source is not None else os.environ["SOURCE"]
     fps = int(os.getenv("FPS", "8"))
     floor_seconds = float(os.getenv("FLOOR_SECONDS", "5"))
     threshold = float(os.getenv("POSE_MIN", "0.4"))
@@ -483,8 +501,10 @@ def main():
     if not channels:
         LOG.info("Sem canal de alerta configurado. Os incidentes serão salvos localmente.")
 
-    model = YOLO(os.getenv("MODEL", "yolov8n-pose.pt"))
-    preview = os.getenv("MONITOR_PREVIEW") == "1"
+    if model is None:
+        from ultralytics import YOLO
+        model = YOLO(os.getenv("MODEL", "yolov8n-pose.pt"))
+    preview = render is None and os.getenv("MONITOR_PREVIEW") == "1"
     if preview:
         cv2.namedWindow(WINDOW_TITLE, cv2.WINDOW_NORMAL | cv2.WINDOW_FREERATIO)
         cv2.resizeWindow(WINDOW_TITLE, 960, 720)
@@ -493,35 +513,42 @@ def main():
         if os.getenv("PTZ_FOLLOW") == "1" and source.lower().startswith("rtsp://"):
             follow = PanFollow(os.environ["PTZ_ENDPOINT"], os.environ["PTZ_PROFILE"], ptz_executor)
             LOG.info("Rastreamento físico PTZ ligado")
-        while True:
+        while stop is None or not stop.is_set():
             if follow:
                 follow.reset_target()
             if is_local:
                 cap = cv2.VideoCapture(int(source) if source.isdigit() else source)
-            elif source.lower().startswith("rtsp://") and os.getenv("OPENCV_FFMPEG_CAPTURE_OPTIONS") == "rtsp_transport;udp":
+            elif source.lower().startswith("rtsp://") and (rtsp_udp or os.getenv("OPENCV_FFMPEG_CAPTURE_OPTIONS") == "rtsp_transport;udp"):
                 cap = FfmpegUdpCapture(source)
             else:
                 cap = cv2.VideoCapture(source, cv2.CAP_FFMPEG, [
                     cv2.CAP_PROP_OPEN_TIMEOUT_MSEC, 5000, cv2.CAP_PROP_READ_TIMEOUT_MSEC, 5000,
                 ])
-                if source.lower().startswith("rtsp://"):
+                if source.lower().startswith(("rtsp://", "rtsps://")):
                     cap = LatestFrameCapture(cap)
             try:
                 if cap.isOpened():
                     # Os identificadores do ByteTrack e o histórico valem para uma transmissão contínua.
-                    if getattr(model.predictor, "trackers", None):
+                    if getattr(getattr(model, "predictor", None), "trackers", None):
                         for tracker in model.predictor.trackers:
                             tracker.reset()
-                    if run_stream(cap, model, is_file, fps, floor_seconds, threshold, executor, channels, follow):
+                    if run_stream(cap, model, is_file, fps, floor_seconds, threshold, executor, channels,
+                                  follow, render, stop, observe, camera_name):
                         return
                 elif is_file:
                     raise OSError("Não foi possível decodificar o arquivo configurado")
             finally:
                 cap.release()
-            if is_file:
+            if is_file or (stop is not None and stop.is_set()):
                 return
+            if getattr(cap, "authentication_failed", False):
+                raise VideoAuthenticationError("A câmera recusou o login do vídeo. Use o usuário e a senha locais da conexão NVR/RTSP.")
             LOG.warning("Câmera indisponível ou desconectada. Nova tentativa em 3 segundos.")
-            if preview:
+            if render is not None:
+                if render(None, "RECONECTANDO CAMERA"):
+                    return
+                stop.wait(3) if stop is not None else time.sleep(3)
+            elif preview:
                 blank = np.zeros((FRAME_SIZE[1], FRAME_SIZE[0], 3), dtype=np.uint8)
                 deadline = time.monotonic() + 3
                 while time.monotonic() < deadline:

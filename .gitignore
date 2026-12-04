@@ -7,6 +7,7 @@ infra/mediamtx.local.yml
 infra/samples/*
 !infra/samples/.gitkeep
 .venv/
+.venv-desktop/
 models/
 
 .env.*
