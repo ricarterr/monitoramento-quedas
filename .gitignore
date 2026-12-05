@@ -9,6 +9,7 @@ infra/samples/*
 .venv/
 .venv-desktop/
 models/
+datasets/
 
 .env.*
 !.env.example

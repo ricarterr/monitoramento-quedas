@@ -1,5 +1,6 @@
 import logging
 import os
+import shutil
 import subprocess
 import time
 from bisect import bisect_left
@@ -26,6 +27,30 @@ FRAME_SIZE = (640, 480)
 PORTRAIT_FRAME_SIZE = (480, 640)
 HIDDEN_PROCESS = getattr(subprocess, "CREATE_NO_WINDOW", 0)
 INFRARED_CONTRAST = cv2.createCLAHE(clipLimit=1.7, tileGridSize=(8, 8))
+DEFAULT_FFMPEG_DIR = Path(r"C:\Users\Jonnathan\Downloads\ffmpeg-2026-12-03-git-979c397ce7-full_build\bin")
+
+
+def ffmpeg_executable():
+    found = shutil.which("ffmpeg")
+    if found:
+        return found
+    candidates = []
+    env_dir = os.getenv("FFMPEG_DIR", "").strip().strip('"').strip("'")
+    if not env_dir:
+        env_file = Path(__file__).resolve().parent.parent / ".env"
+        if env_file.is_file():
+            for line in env_file.read_text(encoding="utf-8").splitlines():
+                if line.strip().startswith("FFMPEG_DIR="):
+                    env_dir = line.split("=", 1)[1].strip().strip('"').strip("'")
+                    break
+    if env_dir:
+        base = Path(env_dir)
+        candidates.extend([base / "ffmpeg.exe", base / "bin" / "ffmpeg.exe"])
+    candidates.append(DEFAULT_FFMPEG_DIR / "ffmpeg.exe")
+    for candidate in candidates:
+        if candidate.is_file():
+            return str(candidate)
+    return "ffmpeg"
 
 
 class LatestFrameCapture:
@@ -87,7 +112,7 @@ class FfmpegUdpCapture:
         filters = (f"scale={width}:{height}:force_original_aspect_ratio=decrease,"
                    f"pad={width}:{height}:(ow-iw)/2:(oh-ih)/2")
         self.process = subprocess.Popen(
-            ["ffmpeg", "-nostdin", "-hide_banner", "-loglevel", "error",
+            [ffmpeg_executable(), "-nostdin", "-hide_banner", "-loglevel", "error",
              "-rtsp_transport", "udp", "-timeout", "15000000",
              "-buffer_size", "1048576", "-i", source,
              "-map", "0:v:0", "-an", "-vf", filters, "-pix_fmt", "bgr24",
@@ -168,7 +193,7 @@ def encode_clip(samples, onset, fps, output):
     temporary = output.with_suffix(".tmp.mp4")
     try:
         subprocess.run(
-            ["ffmpeg", "-hide_banner", "-loglevel", "error", "-y", "-f", "image2pipe",
+            [ffmpeg_executable(), "-hide_banner", "-loglevel", "error", "-y", "-f", "image2pipe",
              "-framerate", str(fps), "-vcodec", "mjpeg", "-i", "pipe:0", "-an",
              "-c:v", "libx264", "-preset", "veryfast", "-pix_fmt", "yuv420p",
              "-movflags", "+faststart", str(temporary)],
